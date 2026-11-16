@@ -11,3 +11,9 @@ RewriteRule ^ index.php [QSA,L]
 SetHandler application/x-httpd-alt-php82
 </FilesMatch>
 </IfModule>
+
+# Keep staging out of search engines. Never matches on the production hostname.
+<IfModule mod_headers.c>
+SetEnvIfNoCase Host ^staging\. is_staging
+Header set X-Robots-Tag "noindex, nofollow" env=is_staging
+</IfModule>
