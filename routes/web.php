@@ -1,15 +1,15 @@
 <?php
 
-use App\\Models\\Donation;
-use App\\Models\\DonationOption;
-use App\\Models\\Faq;
-use App\\Models\\GalleryItem;
-use App\\Models\\Inquiry;
-use App\\Models\\Page;
-use App\\Models\\Post;
-use App\\Models\\SiteSetting;
-use Illuminate\\Http\\Request;
-use Illuminate\\Support\\Facades\\Route;
+use App\Models\Donation;
+use App\Models\DonationOption;
+use App\Models\Faq;
+use App\Models\GalleryItem;
+use App\Models\Inquiry;
+use App\Models\Page;
+use App\Models\Post;
+use App\Models\SiteSetting;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Route;
 
 $settings = static fn (): array => SiteSetting::query()->pluck('setting_value', 'setting_key')->all();
 
