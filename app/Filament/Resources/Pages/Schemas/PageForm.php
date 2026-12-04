@@ -25,17 +25,88 @@ class PageForm
         return $schema
             ->columns(['default' => 1, 'lg' => 12])
             ->components([
-                Section::make('Page content')
-                    ->description('Edit the page, its images, and the sections shown to visitors.')
+                                Section::make('Page sections')
+                    ->description('Build the page in the order visitors will see it. Add a part, choose what it should look like, then add its words, photo and button.')
+                    ->schema([
+                        Repeater::make('sections')
+                            ->relationship()
+                            ->orderColumn('sort_order')
+                            ->schema([
+                                Select::make('section_type')->options([
+                                    'hero' => 'Hero',
+                                    'image_text' => 'Image and text',
+                                    'feature_cards' => 'Feature cards',
+                                    'call_to_action' => 'Call to action',
+                                    'profile' => 'Profile',
+                                    'donation_options' => 'Donation options',
+                                    'rich_text' => 'Rich text',
+                                ])->required()->live(),
+                                TextInput::make('eyebrow')
+                                    ->maxLength(190)
+                                    ->live(debounce: 300),
+                                TextInput::make('title')
+                                    ->required()
+                                    ->maxLength(190)
+                                    ->live(debounce: 300),
+                                Textarea::make('body')
+                                    ->rows(5)
+                                    ->live(debounce: 500)
+                                    ->columnSpan(['default' => 1, 'lg' => 8]),
+                                FileUpload::make('image_path')
+                                    ->label('Photo for this section')
+                                    ->disk('public')
+                                    ->directory('sections')
+                                    ->image()
+                                    ->imageEditor()
+                                    ->maxSize(5120)
+                                    ->visible(fn (Get $get): bool => \in_array(
+                                        $get('section_type'),
+                                        ['hero', 'image_text', 'feature_cards', 'profile', 'rich_text'],
+                                        true,
+                                    ))
+                                    ->helperText('Shown on hero, image-and-text, feature-card, profile, and rich-text sections.')
+                                    ->live(),
+                                TextInput::make('link_label')
+                                    ->maxLength(100)
+                                    ->live(debounce: 300),
+                                TextInput::make('link_url')
+                                    ->label('Link')
+                                    ->maxLength(255)
+                                    ->helperText('Use a relative site path, such as donate or page/our-journey.')
+                                    ->live(debounce: 300),
+                                Toggle::make('is_enabled')
+                                    ->label('Show on public page')
+                                    ->default(true)
+                                    ->live(),
+                            ])
+                            ->columns(2)
+                            ->itemLabel(fn (array $state): ?string => $state['title'] ?? null)
+                            ->collapsible()
+                            ->collapsed()
+                            ->reorderableWithButtons()
+                            ->addActionLabel('Add page section')
+                            ->live()
+                            ->columnSpanFull(),
+                    ])
+                    ->columnSpanFull(),
+                Section::make('Page information')
+                    ->description('Basic page details. Most of the page is built using the sections above.')
                     ->schema([
                         TextInput::make('title')
                             ->required()
                             ->maxLength(190)
-                            ->live(debounce: 300),
+                            ->live(debounce: 300)
+                            ->afterStateUpdated(function (Set $set, Get $get, ?string $state, ?string $old): void {
+                                $currentSlug = (string) ($get('slug') ?? '');
+                                if ($currentSlug === '' || $currentSlug === Str::slug((string) $old)) {
+                                    $set('slug', Str::slug((string) $state));
+                                }
+                            }),
                         TextInput::make('slug')
                             ->required()
                             ->unique(ignoreRecord: true)
                             ->maxLength(190)
+                            ->helperText('This becomes the page address. It is filled in from the page name; change it only when needed.')
                             ->live(debounce: 500),
                         Textarea::make('excerpt')
                             ->rows(3)
@@ -70,70 +141,7 @@ class PageForm
                             ->seconds(false)
                             ->disabled()
                             ->dehydrated(false),
-                        Section::make('Content sections')
-                            ->description('Add, edit, enable, and reorder the blocks used to build this page.')
-                            ->schema([
-                                Repeater::make('sections')
-                                    ->relationship()
-                                    ->orderColumn('sort_order')
-                                    ->schema([
-                                        Select::make('section_type')->options([
-                                            'hero' => 'Hero',
-                                            'image_text' => 'Image and text',
-                                            'feature_cards' => 'Feature cards',
-                                            'call_to_action' => 'Call to action',
-                                            'profile' => 'Profile',
-                                            'donation_options' => 'Donation options',
-                                            'rich_text' => 'Rich text',
-                                        ])->required()->live(),
-                                        TextInput::make('eyebrow')
-                                            ->maxLength(190)
-                                            ->live(debounce: 300),
-                                        TextInput::make('title')
-                                            ->required()
-                                            ->maxLength(190)
-                                            ->live(debounce: 300),
-                                        Textarea::make('body')
-                                            ->rows(5)
-                                            ->live(debounce: 500)
-                                            ->columnSpanFull(),
-                                        FileUpload::make('image_path')
-                                            ->label('Section image')
-                                            ->disk('public')
-                                            ->directory('sections')
-                                            ->image()
-                                            ->imageEditor()
-                                            ->maxSize(5120)
-                                            ->visible(fn (Get $get): bool => \in_array(
-                                                $get('section_type'),
-                                                ['hero', 'image_text', 'feature_cards', 'profile', 'rich_text'],
-                                                true,
-                                            ))
-                                            ->helperText('Shown on hero, image-and-text, feature-card, profile, and rich-text sections.')
-                                            ->live(),
-                                        TextInput::make('link_label')
-                                            ->maxLength(100)
-                                            ->live(debounce: 300),
-                                        TextInput::make('link_url')
-                                            ->label('Link')
-                                            ->maxLength(255)
-                                            ->helperText('Use a relative site path, such as donate or page/our-journey.')
-                                            ->live(debounce: 300),
-                                        Toggle::make('is_enabled')
-                                            ->label('Show on public page')
-                                            ->default(true)
-                                            ->live(),
-                                    ])
-                                    ->columns(2)
-                                    ->itemLabel(fn (array $state): ?string => $state['title'] ?? null)
-                                    ->collapsible()
-                                    ->collapsed()
-                                    ->reorderableWithButtons()
-                                    ->addActionLabel('Add page section')
-                                    ->live()
-                                    ->columnSpanFull(),
-                            ])
-                            ->columnSpanFull(),
+
                     ])
                     ->columnSpan(['default' => 1, 'lg' => 8]),
                 Section::make('Live preview')
