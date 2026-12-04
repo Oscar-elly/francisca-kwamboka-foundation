@@ -124,15 +124,9 @@ class PageForm
                             ->rows(3)
                             ->live(debounce: 300),
                         Textarea::make('body')
-                            ->label('Fallback page content')
-                            ->helperText('Used when this page has no content sections. Existing copy is kept if you add the first section.')
-                            ->rows(12)
-                            ->visible(fn (Get $get): bool => array_filter(
-                                $get('sections') ?? [],
-                                static fn (mixed $section): bool => \is_array($section)
-                                    && (bool) ($section['is_enabled'] ?? true),
-                            ) === [])
-                            ->dehydratedWhenHidden()
+                            ->label('Original page text')
+                            ->helperText('This original text remains visible on the public page alongside the sections above.')
+                            ->rows(6)
                             ->dehydrateStateUsing(fn (?string $state): string => $state ?? '')
                             ->live(debounce: 500),
                         FileUpload::make('image_path')

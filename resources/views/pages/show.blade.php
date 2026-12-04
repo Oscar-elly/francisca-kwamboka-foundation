@@ -75,6 +75,7 @@
                 @if ($section->eyebrow)<p class="eyebrow">{{ $section->eyebrow }}</p>@endif
                 @if ($sectionTitle)<h2>{{ $sectionTitle }}</h2>@endif
             </div>
+            @if ($sectionImage)<img class="section-feature-image" src="{{ $sectionImage }}" alt="{{ $sectionTitle }}">@endif
             <div class="editorial-list">
                 @foreach (preg_split('/\R/u', $sectionBody) ?: [] as $index => $line)
                     @php($parts = array_map('trim', explode('|', $line, 3)))
@@ -98,7 +99,7 @@
                 <div class="board-card-body">
                     @if ($section->eyebrow)<p class="board-role">{{ $section->eyebrow }}</p>@endif
                     <h2>{{ $sectionTitle }}</h2>
-                    @if ($sectionBody)<div class="prose">{!! ContentRenderer::renderText($sectionBody) !!}</div>@endif
+                    @if ($sectionBody)<div class="prose">{!! \\App\\Support\\ContentRenderer::renderText($sectionBody) !!}</div>@endif
                 </div>
             </article>
         </section>
@@ -107,7 +108,7 @@
             @if ($section->eyebrow)<p class="eyebrow">{{ $section->eyebrow }}</p>@endif
             @if ($sectionTitle)<h2>{{ $sectionTitle }}</h2>@endif
             @if ($sectionImage)<img class="intro-image" src="{{ $sectionImage }}" alt="{{ $sectionTitle }}">@endif
-            @if ($sectionBody)<div class="prose">{!! ContentRenderer::renderText($sectionBody) !!}</div>@endif
+            @if ($sectionBody)<div class="prose">{!! \\App\\Support\\ContentRenderer::renderText($sectionBody) !!}</div>@endif
             @if ($section->link_label && $section->link_url)
                 <a class="text-link" href="{{ $siteLink($section->link_url) }}">{{ $section->link_label }} <span>→</span></a>
             @endif
