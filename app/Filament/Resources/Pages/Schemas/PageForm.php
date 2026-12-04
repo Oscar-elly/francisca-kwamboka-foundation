@@ -33,25 +33,33 @@ class PageForm
                             ->orderColumn('sort_order')
                             ->schema([
                                 Select::make('section_type')->options([
-                                    'hero' => 'Hero',
-                                    'image_text' => 'Image and text',
-                                    'feature_cards' => 'Feature cards',
-                                    'call_to_action' => 'Call to action',
-                                    'profile' => 'Profile',
-                                    'donation_options' => 'Donation options',
-                                    'rich_text' => 'Rich text',
-                                ])->required()->live(),
+                                    'hero' => 'Main banner',
+                                    'image_text' => 'Photo and text',
+                                    'feature_cards' => 'Highlights or programme cards',
+                                    'call_to_action' => 'Action banner',
+                                    'profile' => 'Team member',
+                                    'donation_options' => 'Giving options',
+                                    'rich_text' => 'Text section',
+                                ])->required()->live()
+                                    ->helperText('Choose the kind of part you want to add. The website will apply the matching layout.'),
                                 TextInput::make('eyebrow')
+                                    ->label('Small heading (optional)')
+                                    ->placeholder('e.g. Our work')
                                     ->maxLength(190)
                                     ->live(debounce: 300),
                                 TextInput::make('title')
+                                    ->label('Heading')
                                     ->required()
                                     ->maxLength(190)
                                     ->live(debounce: 300),
                                 Textarea::make('body')
+                                    ->label('Text or description')
+                                    ->helperText(fn (Get $get): string => $get('section_type') === 'feature_cards'
+                                        ? 'Add one card per line: heading | short description | optional link.'
+                                        : 'Write the text visitors should read in this part of the page.')
                                     ->rows(5)
                                     ->live(debounce: 500)
-                                    ->columnSpan(['default' => 1, 'lg' => 8]),
+                                    ->columnSpanFull(),
                                 FileUpload::make('image_path')
                                     ->label('Photo for this section')
                                     ->disk('public')
@@ -67,12 +75,14 @@ class PageForm
                                     ->helperText('Shown on hero, image-and-text, feature-card, profile, and rich-text sections.')
                                     ->live(),
                                 TextInput::make('link_label')
+                                    ->label('Button text (optional)')
+                                    ->placeholder('e.g. Learn more')
                                     ->maxLength(100)
                                     ->live(debounce: 300),
                                 TextInput::make('link_url')
-                                    ->label('Link')
+                                    ->label('Button destination')
                                     ->maxLength(255)
-                                    ->helperText('Use a relative site path, such as donate or page/our-journey.')
+                                    ->helperText('Enter a page such as /donate or /contact, or paste a full web address.')
                                     ->live(debounce: 300),
                                 Toggle::make('is_enabled')
                                     ->label('Show on public page')
@@ -88,7 +98,7 @@ class PageForm
                             ->live()
                             ->columnSpanFull(),
                     ])
-                    ->columnSpanFull(),
+                    ->columnSpan(['default' => 1, 'lg' => 8]),
                 Section::make('Page information')
                     ->description('Basic page details. Most of the page is built using the sections above.')
                     ->schema([
