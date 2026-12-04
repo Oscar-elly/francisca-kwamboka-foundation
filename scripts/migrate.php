@@ -80,7 +80,9 @@ try {
                 $pdo->beginTransaction();
                 try {
                     $migration($pdo);
-                    $pdo->commit();
+                    if ($pdo->inTransaction()) {
+                        $pdo->commit();
+                    }
                 } catch (Throwable $exception) {
                     if ($pdo->inTransaction()) {
                         $pdo->rollBack();

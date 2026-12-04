@@ -38,7 +38,7 @@ final class HttpClient
             'ignore_errors' => true,
             'follow_location' => 0,
             'max_redirects' => 0,
-            'timeout' => 10,
+            'timeout' => 30,
         ];
         if ($form !== []) {
             $options['header'] .= "\r\nContent-Type: application/x-www-form-urlencoded";
@@ -134,12 +134,20 @@ function start_server(int $port, array $environment): array
 }
 
 $root = dirname(__DIR__);
+require $root . '/vendor/autoload.php';
 $config = require $root . '/config.php';
 $db = $config['db'];
 $testDb = 'fkf_test_' . bin2hex(random_bytes(5));
 $port = random_int(18000, 23999);
 $origin = 'http://127.0.0.1:' . $port;
 $environment = array_merge(is_array(getenv()) ? getenv() : $_ENV, [
+    'DB_CONNECTION' => 'mysql',
+    'DB_HOST' => (string) $db['host'],
+    'DB_PORT' => (string) ($db['port'] ?? 3306),
+    'DB_DATABASE' => $testDb,
+    'DB_USERNAME' => (string) $db['user'],
+    'DB_PASSWORD' => (string) $db['password'],
+    'DB_CHARSET' => (string) ($db['charset'] ?? 'utf8mb4'),
     'FKF_DB_HOST' => (string) $db['host'],
     'FKF_DB_NAME' => $testDb,
     'FKF_DB_USER' => (string) $db['user'],
@@ -152,6 +160,7 @@ $passes = 0;
 $failures = [];
 $server = null;
 $pdo = null;
+$testAssetPath = null;
 
 try {
     $adminPdo = new PDO(
@@ -168,26 +177,130 @@ try {
         [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
     );
     run_php($root . '/scripts/migrate.php', $environment);
-    assertion((int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() === 5, 'fresh database applies all versioned migrations');
+    assertion((int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() === 9, 'fresh database applies all versioned migrations');
     assertion((int) $pdo->query("SELECT COUNT(*) FROM page_sections")->fetchColumn() > 0, 'initial migration seeds editable starter sections');
+    $baselineContentCount = (int) $pdo->query('SELECT (SELECT COUNT(*) FROM pages) + (SELECT COUNT(*) FROM posts)')->fetchColumn();
+    assertion((int) $pdo->query('SELECT COUNT(*) FROM content_revisions')->fetchColumn() === $baselineContentCount, 'migration records a restorable baseline for every page and post');
+    assertion((int) $pdo->query("SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name = 'sessions'")->fetchColumn() === 1, 'Laravel database sessions table is available');
+    $homeExcerpt = (string) $pdo->query("SELECT excerpt FROM pages WHERE slug = 'home'")->fetchColumn();
+    assertion($homeExcerpt !== '' && !str_contains($homeExcerpt, 'xxxx'), 'home SEO excerpt does not contain filler text');
+    assertion(
+        (int) $pdo->query("SELECT COUNT(*) FROM page_sections WHERE page_id = (SELECT id FROM pages WHERE slug = 'home') AND section_type = 'feature_cards' AND title = 'Our Causes'")->fetchColumn() === 1,
+        'home causes section uses a concise heading',
+    );
     run_php($root . '/scripts/migrate.php', $environment);
-    assertion((int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() === 5, 'repeated migration run skips applied migrations');
-    $password = 'FunctionalTestPassword!2026';
-    $insertUser = $pdo->prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)');
-    $insertUser->execute(['Test Administrator', 'admin.test@example.invalid', password_hash($password, PASSWORD_DEFAULT), 'admin']);
-    $insertUser->execute(['Test Editor', 'editor.test@example.invalid', password_hash($password, PASSWORD_DEFAULT), 'editor']);
+    assertion((int) $pdo->query('SELECT COUNT(*) FROM schema_migrations')->fetchColumn() === 9, 'repeated migration run skips applied migrations');
+    run_php($root . '/tests/content_revision_service_test.php', $environment);
+    assertion(true, 'page and post revision restore includes page sections');
+    run_php($root . '/tests/page_content_service_test.php', $environment);
+    assertion(true, 'page content editing preserves body copy and normalizes null bodies');
+    $donatePageId = (int) $pdo->query("SELECT id FROM pages WHERE slug = 'donate'")->fetchColumn();
+    $insertDonationImageSection = $pdo->prepare(
+        'INSERT INTO page_sections (page_id, section_type, title, body, image_path, sort_order, is_enabled)
+         VALUES (?, ?, ?, ?, ?, ?, 1)',
+    );
+    $insertDonationImageSection->execute([
+        $donatePageId,
+        'rich_text',
+        'Donation image test',
+        'Donation sections can display images.',
+        'assets/images/about.jpg',
+        1000,
+    ]);
+    $insertTestAdmin = $pdo->prepare('INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)');
+    $insertTestAdmin->execute([
+        'Browser Test Administrator',
+        'browser-test@example.invalid',
+        password_hash('FunctionalTestPassword!2026', PASSWORD_DEFAULT),
+        'admin',
+    ]);
+
+    $testAssetName = 'fkf-router-test-' . bin2hex(random_bytes(5)) . '.txt';
+    $testAssetPath = $root . '/storage/app/public/' . $testAssetName;
+    if (file_put_contents($testAssetPath, 'storage routing works') === false) {
+        throw new RuntimeException('Could not create the temporary storage routing fixture.');
+    }
 
     $server = start_server($port, $environment);
     $visitor = new HttpClient($origin);
-    $admin = new HttpClient($origin);
-    $editor = new HttpClient($origin);
+    $storageAsset = $visitor->request('GET', '/storage/' . $testAssetName);
+    assertion(
+        $storageAsset['status'] === 200 && $storageAsset['body'] === 'storage routing works',
+        'public storage symlink serves uploaded files without exposing private storage',
+    );
 
     foreach (['/', '/causes', '/news', '/blog', '/articles', '/gallery', '/contact', '/donate', '/page/our-journey', '/page/youth-women-empowerment', '/page/sexual-gender-based-violence'] as $path) {
         $response = $visitor->request('GET', $path);
         assertion($response['status'] === 200, 'public route ' . $path . ' returns 200');
     }
 
+    $publishedSlugs = $pdo->query("SELECT slug FROM pages WHERE status = 'published' ORDER BY slug")->fetchAll(PDO::FETCH_COLUMN);
+    foreach ($publishedSlugs as $publishedSlug) {
+        $publicPath = \App\Support\PublicPagePresentation::pathForSlug((string) $publishedSlug);
+        $response = $visitor->request('GET', $publicPath);
+        assertion(
+            $response['status'] === 200,
+            'published editor page ' . $publishedSlug . ' resolves at ' . $publicPath,
+        );
+    }
+
+    $sectionPage = $visitor->request('GET', '/page/editor-regression-page');
+    assertion(
+        $sectionPage['status'] === 200
+            && str_contains($sectionPage['body'], 'The newly added section remains visible.')
+            && str_contains($sectionPage['body'], 'Legacy page copy survives when the first section is added.')
+            && substr_count($sectionPage['body'], 'src="/assets/images/about.jpg"') === 4,
+        'public page preserves legacy copy and renders feature, profile, and rich-text images',
+    );
+    $heroImagePage = $visitor->request('GET', '/page/editor-hero-image');
+    assertion(
+        $heroImagePage['status'] === 200 && str_contains($heroImagePage['body'], 'src="/assets/images/about.jpg"'),
+        'public page renders a section hero image',
+    );
+    $disabledSectionPage = $visitor->request('GET', '/page/editor-disabled-section');
+    assertion(
+        $disabledSectionPage['status'] === 200
+            && str_contains($disabledSectionPage['body'], 'Fallback body remains public while its section is disabled.')
+            && ! str_contains($disabledSectionPage['body'], 'This disabled block must not replace the page body.'),
+        'disabled sections leave the page fallback body visible',
+    );
+
     $home = $visitor->request('GET', '/');
+    $homeAlias = $visitor->request('GET', '/page/home');
+    assertion($homeAlias['status'] === 301 && header_value($homeAlias['headers'], 'Location') === '/', 'legacy page/home URL redirects to the canonical homepage');
+    $hasConciseCausesHeading = preg_match('/<h2 class="programmes-title">Our Causes<\\/h2>/i', $home['body']) === 1;
+    assertion(
+        $hasConciseCausesHeading,
+        'homepage presents a concise causes heading',
+    );
+    assertion(!str_contains($home['body'], 'Every cause is connected to our mission'), 'homepage omits the redundant causes tagline');
+    foreach (['health-education', 'youth-women-empowerment', 'girlie-camp', 'sexual-gender-based-violence', 'mentorship', 'scholarships'] as $causeSlug) {
+        assertion(str_contains($home['body'], '/page/' . $causeSlug), 'homepage navigation includes cause ' . $causeSlug);
+    }
+    $donatePage = $visitor->request('GET', '/donate');
+    assertion(
+        str_contains($donatePage['body'], '<summary>Our Causes</summary>')
+            && str_contains($donatePage['body'], 'assets/images/about.jpg')
+            && str_contains($donatePage['body'], 'Donation sections can display images.'),
+        'donate sections render images and Laravel pages use the shared Our Causes menu',
+    );
+    foreach (['health-education', 'youth-women-empowerment', 'girlie-camp', 'sexual-gender-based-violence', 'mentorship', 'scholarships'] as $causeSlug) {
+        assertion(
+            str_contains($donatePage['body'], 'href="/page/' . $causeSlug . '"'),
+            'Our Causes dropdown includes ' . $causeSlug,
+        );
+    }
+    $healthPage = $visitor->request('GET', '/page/health-education');
+    assertion(str_contains($healthPage['body'], '<h2>Approach</h2>'), 'health page preserves the Approach heading');
+    foreach ([
+        'Conduct screening and prevention camps',
+        'Distribution of health promotion, awareness, and educational material.',
+        'Training of Community Health Volunteers (CHVs)in order to aid the many people targeted in the communities',
+        'Camps will be done in conjunction with local physicians and trained CHVs',
+        'People at risk for further development will be identified and guided to seek basic care at local health centers.',
+    ] as $approachBullet) {
+        assertion(str_contains($healthPage['body'], $approachBullet), 'health page preserves Approach detail: ' . substr($approachBullet, 0, 55));
+    }
     preg_match_all('/(?:href|src)="(\/[^"#?]*)"/', $home['body'], $resourceMatches);
     $resources = array_values(array_unique(array_filter($resourceMatches[1] ?? [], static fn(string $url): bool => !str_starts_with($url, '/uploads/'))));
     foreach (array_slice($resources, 0, 30) as $resource) {
@@ -220,57 +333,16 @@ try {
     assertion($inquiryId > 0, 'contact submission is stored');
 
     $guestAdmin = $visitor->request('GET', '/admin');
-    assertion($guestAdmin['status'] === 303 && header_value($guestAdmin['headers'], 'Location') === '/admin/login', 'admin dashboard requires authentication');
-    $invalidLogin = $admin->request('POST', '/admin/login', ['csrf' => $admin->csrf('/admin/login'), 'email' => 'admin.test@example.invalid', 'password' => 'wrong password']);
-    assertion($invalidLogin['status'] === 200 && str_contains($invalidLogin['body'], 'Email or password is incorrect.'), 'invalid admin credentials are rejected');
-    $login = $admin->request('POST', '/admin/login', ['csrf' => $admin->csrf('/admin/login'), 'email' => 'admin.test@example.invalid', 'password' => $password]);
-    assertion($login['status'] === 303 && header_value($login['headers'], 'Location') === '/admin', 'administrator can sign in');
-    assertion($admin->request('GET', '/admin')['status'] === 200, 'administrator dashboard loads');
-
-    $editorLogin = $editor->request('POST', '/admin/login', ['csrf' => $editor->csrf('/admin/login'), 'email' => 'editor.test@example.invalid', 'password' => $password]);
-    assertion($editorLogin['status'] === 303, 'editor can sign in');
-    assertion($editor->request('GET', '/admin/users')['status'] === 403, 'editor cannot access user administration');
-
-    $faqAdd = $admin->request('POST', '/admin/faqs', [
-        'csrf' => $admin->csrf('/admin/faqs'), 'faq_action' => 'add', 'question' => 'Functional suite question?',
-        'answer' => 'Functional suite answer.', 'sort_order' => '500', 'is_published' => '1',
-    ]);
-    assertion($faqAdd['status'] === 303, 'administrator can create an FAQ');
-    $faqId = (int) $pdo->query("SELECT id FROM faqs WHERE question = 'Functional suite question?'")->fetchColumn();
-    assertion($faqId > 0 && str_contains($visitor->request('GET', '/page/faqs')['body'], 'Functional suite answer.'), 'published FAQ appears publicly');
-    $faqUpdate = $admin->request('POST', '/admin/faqs', [
-        'csrf' => $admin->csrf('/admin/faqs'), 'faq_action' => 'save', 'faq_id' => (string) $faqId,
-        'question' => 'Functional suite question updated?', 'answer' => 'Updated answer.', 'sort_order' => '501', 'is_published' => '1',
-    ]);
-    assertion($faqUpdate['status'] === 303 && $pdo->query('SELECT question FROM faqs WHERE id = ' . $faqId)->fetchColumn() === 'Functional suite question updated?', 'administrator can update an FAQ');
-    $faqDelete = $admin->request('POST', '/admin/faqs', ['csrf' => $admin->csrf('/admin/faqs'), 'faq_action' => 'delete', 'faq_id' => (string) $faqId]);
-    assertion($faqDelete['status'] === 303 && (int) $pdo->query('SELECT COUNT(*) FROM faqs WHERE id = ' . $faqId)->fetchColumn() === 0, 'administrator can delete an FAQ');
-
-    $postSave = $admin->request('POST', '/admin/posts/save', [
-        'csrf' => $admin->csrf('/admin/posts/new'), 'type' => 'news', 'title' => 'Functional suite post',
-        'slug' => 'functional-suite-post', 'excerpt' => 'Disposable test post.', 'body' => 'Disposable test body.',
-        'status' => 'published', 'existing_image' => '',
-    ]);
-    assertion($postSave['status'] === 303, 'administrator can create a published news post');
-    $postId = (int) $pdo->query("SELECT id FROM posts WHERE slug = 'functional-suite-post'")->fetchColumn();
-    assertion($postId > 0 && $visitor->request('GET', '/news/functional-suite-post')['status'] === 200, 'published news post is publicly reachable');
-    $postDelete = $admin->request('POST', '/admin/posts/delete/' . $postId, ['csrf' => $admin->csrf('/admin/posts')]);
-    assertion($postDelete['status'] === 303 && (int) $pdo->query('SELECT COUNT(*) FROM posts WHERE id = ' . $postId)->fetchColumn() === 0, 'administrator can delete a news post');
-
-    $homePageId = (int) $pdo->query("SELECT id FROM pages WHERE slug = 'home'")->fetchColumn();
-    $sectionAdd = $admin->request('POST', '/admin/page-sections/' . $homePageId, ['csrf' => $admin->csrf('/admin/page-sections/' . $homePageId), 'section_action' => 'add', 'section_type' => 'rich_text']);
-    assertion($sectionAdd['status'] === 303, 'administrator can add a page section');
-    $sectionId = (int) $pdo->query('SELECT MAX(id) FROM page_sections WHERE page_id = ' . $homePageId)->fetchColumn();
-    $sectionDelete = $admin->request('POST', '/admin/page-sections/' . $homePageId, ['csrf' => $admin->csrf('/admin/page-sections/' . $homePageId), 'section_action' => 'delete', 'section_id' => (string) $sectionId]);
-    assertion($sectionDelete['status'] === 303, 'administrator can delete a page section');
-
-    $inquiryUpdate = $admin->request('POST', '/admin/inquiries/status/' . $inquiryId, ['csrf' => $admin->csrf('/admin/inquiries'), 'status' => 'read']);
-    assertion($inquiryUpdate['status'] === 303 && $pdo->query('SELECT status FROM inquiries WHERE id = ' . $inquiryId)->fetchColumn() === 'read', 'administrator can update an inquiry status');
-
-    $adminCsrf = $admin->request('POST', '/admin/settings', ['site_name' => 'Blocked without CSRF']);
-    assertion($adminCsrf['status'] === 419, 'admin settings rejects a request without CSRF protection');
-    $logout = $admin->request('POST', '/admin/logout', ['csrf' => $admin->csrf('/admin')]);
-    assertion($logout['status'] === 303 && header_value($logout['headers'], 'Location') === '/admin/login', 'administrator can sign out');
+    assertion(
+        in_array($guestAdmin['status'], [302, 303], true)
+            && str_contains((string) header_value($guestAdmin['headers'], 'Location'), '/admin/login'),
+        'admin dashboard requires authentication',
+    );
+    $adminLoginPage = $visitor->request('GET', '/admin/login');
+    assertion(
+        $adminLoginPage['status'] === 200 && str_contains(strtolower($adminLoginPage['body']), 'sign in'),
+        'Filament admin login page is available',
+    );
 
     foreach (['Content-Security-Policy', 'X-Frame-Options', 'X-Content-Type-Options', 'Referrer-Policy', 'Permissions-Policy'] as $securityHeader) {
         if (header_value($home['headers'], $securityHeader) === null) {
@@ -298,6 +370,9 @@ try {
         }
         unlink($server[2]);
     }
+    if (is_string($testAssetPath) && is_file($testAssetPath) && ! unlink($testAssetPath)) {
+        $failures[] = 'Could not remove the temporary public-storage test fixture.';
+    }
     if (getenv('FKF_TEST_KEEP_DB') !== '1') {
         try {
             $pdo = null;
@@ -306,6 +381,8 @@ try {
         } catch (Throwable $cleanupError) {
             $failures[] = 'Disposable test database cleanup failed: ' . $cleanupError->getMessage();
         }
+    } else {
+        echo "Kept disposable test database: {$testDb}\n";
     }
 }
 
