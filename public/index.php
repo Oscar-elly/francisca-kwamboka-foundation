@@ -1,18 +1,17 @@
 <?php
-declare(strict_types=1);
 
-$requestPath = parse_url((string) ($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH);
-$requestPath = is_string($requestPath) ? $requestPath : '/';
+use Illuminate\\Foundation\\Application;
+use Illuminate\\Http\\Request;
 
-$usesLaravel = preg_match(
-    '#^/(?:admin(?:/|$)|livewire-[^/]+(?:/|$)|preview/(?:page|post)(?:/|$)|donate(?:/pledge)?/?$)#',
-    $requestPath,
-) === 1;
+define('LARAVEL_START', microtime(true));
 
-if ($usesLaravel) {
-    require dirname(__DIR__).'/bootstrap/handle-laravel-request.php';
-
-    return;
+if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php')) {
+    require $maintenance;
 }
 
-require __DIR__.'/legacy-index.php';
+require __DIR__.'/../vendor/autoload.php';
+
+/** @var Application $app */
+$app = require_once __DIR__.'/../bootstrap/app.php';
+
+$app->handleRequest(Request::capture());
