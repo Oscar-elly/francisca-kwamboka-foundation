@@ -8,7 +8,7 @@
         if (blank($path)) return null;
         return str_starts_with($path, 'assets/') || str_starts_with($path, 'uploads/')
             ? asset($path)
-            : \\Illuminate\\Support\\Facades\\Storage::url($path);
+            : \Illuminate\Support\Facades\Storage::url($path);
     };
     $siteLink = static function (?string $path): ?string {
         if (blank($path)) return null;
@@ -46,7 +46,7 @@
 {{-- The original page body is independent of added sections and must remain visible. --}}
 @if (filled($page->body))
     <section class="page-content section-story">
-        <div class="prose">{!! \\App\\Support\\ContentRenderer::renderText($page->body) !!}</div>
+        <div class="prose">{!! \App\Support\ContentRenderer::renderText($page->body) !!}</div>
     </section>
 @endif
 
